@@ -1,0 +1,411 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>مساحة عمل د. سارة أيمن</title>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- React & ReactDOM -->
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.development.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+    
+    <!-- Babel for JSX -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        }
+        /* Custom Scrollbar for better look */
+        ::-webkit-scrollbar {
+            width: 8px;
+        }
+        ::-webkit-scrollbar-track {
+            background: #f1f1f1; 
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #cbd5e1; 
+            border-radius: 4px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: #94a3b8; 
+        }
+    </style>
+</head>
+<body class="bg-slate-50 text-slate-800">
+
+    <div id="root"></div>
+
+    <script type="text/babel" data-type="module">
+        import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js';
+        import { getAuth, signInAnonymously, onAuthStateChanged, signInWithCustomToken } from 'https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js';
+        import { getFirestore, collection, addDoc, updateDoc, deleteDoc, doc, onSnapshot, query } from 'https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js';
+
+        // --- إعدادات فايربيز ---
+        // ملاحظة: إذا كنت تستخدم هذا الملف محلياً، يجب استبدال السطور التالية ببيانات مشروعك
+        let firebaseConfig;
+        let appId;
+        let initialAuthToken;
+
+        try {
+            firebaseConfig = JSON.parse(__firebase_config);
+            appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+            initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : undefined;
+        } catch (e) {
+            console.warn("لم يتم العثور على إعدادات فايربيز التلقائية. يرجى إضافتها يدوياً للتشغيل المحلي.");
+            // ضع إعداداتك هنا عند التشغيل المحلي
+            firebaseConfig = {
+                apiKey: "YOUR_API_KEY",
+                authDomain: "YOUR_PROJECT.firebaseapp.com",
+                projectId: "YOUR_PROJECT_ID",
+                storageBucket: "YOUR_PROJECT.appspot.com",
+                messagingSenderId: "SENDER_ID",
+                appId: "APP_ID"
+            };
+            appId = 'local-app-id';
+        }
+
+        const app = initializeApp(firebaseConfig);
+        const auth = getAuth(app);
+        const db = getFirestore(app);
+
+        const { useState, useEffect } = React;
+        const { Plus, Check, Archive, Trash2, RotateCcw, FileText, CheckSquare, StickyNote, Loader2 } = lucide;
+
+        function App() {
+            const [user, setUser] = useState(null);
+            const [activeTab, setActiveTab] = useState('notes'); 
+            const [items, setItems] = useState([]);
+            const [loading, setLoading] = useState(true);
+
+            // حالات الإدخال
+            const [newNoteContent, setNewNoteContent] = useState('');
+            const [newTaskTitle, setNewTaskTitle] = useState('');
+
+            // 1. تسجيل الدخول
+            useEffect(() => {
+                const initAuth = async () => {
+                    try {
+                        if (initialAuthToken) {
+                            await signInWithCustomToken(auth, initialAuthToken);
+                        } else {
+                            await signInAnonymously(auth);
+                        }
+                    } catch (error) {
+                        console.error("Auth error:", error);
+                    }
+                };
+                initAuth();
+                
+                const unsubscribe = onAuthStateChanged(auth, (u) => {
+                    setUser(u);
+                });
+                return () => unsubscribe();
+            }, []);
+
+            // 2. جلب البيانات
+            useEffect(() => {
+                if (!user) return;
+
+                // استخدام المسار: artifacts/{appId}/users/{userId}/workspace_items
+                const q = query(collection(db, 'artifacts', appId, 'users', user.uid, 'workspace_items'));
+
+                const unsubscribe = onSnapshot(q, (snapshot) => {
+                    const fetchedItems = snapshot.docs.map(doc => ({
+                        id: doc.id,
+                        ...doc.data()
+                    }));
+                    // ترتيب البيانات: الأحدث أولاً
+                    fetchedItems.sort((a, b) => b.createdAtTimestamp - a.createdAtTimestamp);
+                    
+                    setItems(fetchedItems);
+                    setLoading(false);
+                }, (error) => {
+                    console.error("Error fetching data:", error);
+                    setLoading(false);
+                });
+
+                return () => unsubscribe();
+            }, [user]);
+
+            // تفعيل الأيقونات
+            useEffect(() => {
+                lucide.createIcons();
+            });
+
+            // إضافة عنصر جديد
+            const addItem = async (type) => {
+                if (!user) return;
+                if (type === 'note' && !newNoteContent.trim()) return;
+                if (type === 'task' && !newTaskTitle.trim()) return;
+
+                const content = type === 'note' ? newNoteContent : newTaskTitle;
+
+                try {
+                    await addDoc(collection(db, 'artifacts', appId, 'users', user.uid, 'workspace_items'), {
+                        type: type,
+                        content: content,
+                        details: '', 
+                        createdAt: new Date().toLocaleDateString('ar-EG'),
+                        createdAtTimestamp: Date.now(),
+                        status: 'active',
+                    });
+
+                    if (type === 'note') setNewNoteContent('');
+                    if (type === 'task') setNewTaskTitle('');
+                } catch (error) {
+                    console.error("Error adding item:", error);
+                }
+            };
+
+            // تحديث التفاصيل
+            const updateTaskDetails = async (id, newDetails) => {
+                if (!user) return;
+                try {
+                    const itemRef = doc(db, 'artifacts', appId, 'users', user.uid, 'workspace_items', id);
+                    await updateDoc(itemRef, { details: newDetails });
+                } catch (error) {
+                    console.error("Error updating details:", error);
+                }
+            };
+
+            // تغيير الحالة
+            const toggleStatus = async (item) => {
+                if (!user) return;
+                try {
+                    const newStatus = item.status === 'active' ? 'archived' : 'active';
+                    const itemRef = doc(db, 'artifacts', appId, 'users', user.uid, 'workspace_items', item.id);
+                    await updateDoc(itemRef, { status: newStatus });
+                } catch (error) {
+                    console.error("Error toggling status:", error);
+                }
+            };
+
+            // الحذف النهائي
+            const deleteItem = async (id) => {
+                if (!user) return;
+                if (window.confirm('هل أنتِ متأكدة من حذف هذا العنصر نهائياً من قاعدة البيانات؟')) {
+                    try {
+                        await deleteDoc(doc(db, 'artifacts', appId, 'users', user.uid, 'workspace_items', id));
+                    } catch (error) {
+                        console.error("Error deleting item:", error);
+                    }
+                }
+            };
+
+            const activeNotes = items.filter(i => i.type === 'note' && i.status === 'active');
+            const activeTasks = items.filter(i => i.type === 'task' && i.status === 'active');
+            const archivedItems = items.filter(i => i.status === 'archived');
+
+            if (loading) {
+                return (
+                    <div className="min-h-screen flex items-center justify-center bg-slate-50" dir="rtl">
+                        <div className="text-teal-600 flex flex-col items-center gap-2">
+                            <Loader2 className="w-8 h-8 animate-spin" />
+                            <p>جاري الاتصال بقاعدة البيانات...</p>
+                        </div>
+                    </div>
+                );
+            }
+
+            return (
+                <div className="min-h-screen bg-slate-50 text-slate-800 font-sans" dir="rtl">
+                    {/* الرأس */}
+                    <header className="bg-teal-600 text-white p-4 shadow-lg sticky top-0 z-10">
+                        <div className="max-w-3xl mx-auto flex items-center justify-between">
+                            <div>
+                                <h1 className="text-xl font-bold flex items-center gap-2">
+                                    <FileText className="w-6 h-6" />
+                                    مساحة عمل د. سارة أيمن
+                                </h1>
+                                <p className="text-teal-100 text-sm mt-1 flex items-center gap-1">
+                                    <span className="w-2 h-2 rounded-full bg-green-400 inline-block animate-pulse"></span>
+                                    متصل بقاعدة البيانات الآمنة
+                                </p>
+                            </div>
+                            <div className="bg-teal-700 px-3 py-1 rounded-full text-xs">
+                                {new Date().toLocaleDateString('ar-EG')}
+                            </div>
+                        </div>
+                    </header>
+
+                    {/* المحتوى الرئيسي */}
+                    <main className="max-w-3xl mx-auto p-4 pb-24">
+                        
+                        {/* أزرار التنقل */}
+                        <nav className="flex bg-white rounded-xl shadow-sm p-1 mb-6">
+                            <button 
+                                onClick={() => setActiveTab('notes')}
+                                className={`flex-1 py-3 rounded-lg text-sm font-medium transition-all flex justify-center items-center gap-2 ${activeTab === 'notes' ? 'bg-teal-100 text-teal-800 shadow-sm' : 'text-slate-500 hover:bg-slate-50'}`}
+                            >
+                                <StickyNote className="w-4 h-4" />
+                                الملاحظات ({activeNotes.length})
+                            </button>
+                            <button 
+                                onClick={() => setActiveTab('tasks')}
+                                className={`flex-1 py-3 rounded-lg text-sm font-medium transition-all flex justify-center items-center gap-2 ${activeTab === 'tasks' ? 'bg-blue-100 text-blue-800 shadow-sm' : 'text-slate-500 hover:bg-slate-50'}`}
+                            >
+                                <CheckSquare className="w-4 h-4" />
+                                المهام ({activeTasks.length})
+                            </button>
+                            <button 
+                                onClick={() => setActiveTab('archive')}
+                                className={`flex-1 py-3 rounded-lg text-sm font-medium transition-all flex justify-center items-center gap-2 ${activeTab === 'archive' ? 'bg-amber-100 text-amber-800 shadow-sm' : 'text-slate-500 hover:bg-slate-50'}`}
+                            >
+                                <Archive className="w-4 h-4" />
+                                الأرشيف ({archivedItems.length})
+                            </button>
+                        </nav>
+
+                        {/* عرض الملاحظات */}
+                        {activeTab === 'notes' && (
+                            <div className="space-y-4">
+                                <div className="bg-white p-4 rounded-xl shadow-sm border border-teal-100 flex gap-3 items-start">
+                                    <textarea
+                                        value={newNoteContent}
+                                        onChange={(e) => setNewNoteContent(e.target.value)}
+                                        placeholder="اكتبي ملاحظة جديدة هنا..."
+                                        className="flex-1 bg-slate-50 border-none rounded-lg p-3 text-slate-700 resize-none focus:ring-2 focus:ring-teal-500 outline-none h-20"
+                                    />
+                                    <button 
+                                        onClick={() => addItem('note')}
+                                        className="bg-teal-600 hover:bg-teal-700 text-white p-3 rounded-lg transition-colors h-20 flex items-center justify-center"
+                                    >
+                                        <Plus className="w-6 h-6" />
+                                    </button>
+                                </div>
+
+                                <div className="space-y-3">
+                                    {activeNotes.length === 0 && <p className="text-center text-slate-400 py-8">لا توجد ملاحظات حالية</p>}
+                                    {activeNotes.map(note => (
+                                        <div key={note.id} className="bg-white p-4 rounded-xl shadow-sm border-r-4 border-teal-400 flex items-start justify-between group">
+                                            <div className="flex-1 ml-4">
+                                                <p className="text-slate-800 whitespace-pre-wrap">{note.content}</p>
+                                                <span className="text-xs text-slate-400 mt-2 block">{note.createdAt}</span>
+                                            </div>
+                                            <button 
+                                                onClick={() => toggleStatus(note)}
+                                                className="text-slate-300 hover:text-teal-600 transition-colors p-2"
+                                                title="تم التنفيذ (أرشفة)"
+                                            >
+                                                <Check className="w-6 h-6" />
+                                            </button>
+                                        </div>
+                                    ))}
+                                </div>
+                            </div>
+                        )}
+
+                        {/* عرض المهام */}
+                        {activeTab === 'tasks' && (
+                            <div className="space-y-6">
+                                <div className="bg-white p-4 rounded-xl shadow-sm border border-blue-100 flex gap-2">
+                                    <input
+                                        type="text"
+                                        value={newTaskTitle}
+                                        onChange={(e) => setNewTaskTitle(e.target.value)}
+                                        placeholder="عنوان المهمة الجديدة..."
+                                        className="flex-1 bg-slate-50 border border-slate-200 rounded-lg p-3 focus:ring-2 focus:ring-blue-500 outline-none"
+                                        onKeyDown={(e) => e.key === 'Enter' && addItem('task')}
+                                    />
+                                    <button 
+                                        onClick={() => addItem('task')}
+                                        className="bg-blue-600 hover:bg-blue-700 text-white px-6 rounded-lg font-medium flex items-center justify-center gap-2"
+                                    >
+                                        <Plus className="w-4 h-4" /> إضافة
+                                    </button>
+                                </div>
+
+                                <div className="space-y-4">
+                                    {activeTasks.length === 0 && <p className="text-center text-slate-400 py-8">لا توجد مهام جارية</p>}
+                                    {activeTasks.map(task => (
+                                        <div key={task.id} className="bg-white rounded-xl shadow-md border-t-4 border-blue-500 overflow-hidden">
+                                            <div className="p-4 bg-slate-50 border-b flex justify-between items-center">
+                                                <h4 className="font-bold text-lg text-slate-800">{task.content}</h4>
+                                                <span className="text-xs bg-white px-2 py-1 rounded border text-slate-500">{task.createdAt}</span>
+                                            </div>
+                                            <div className="p-4">
+                                                <label className="text-xs font-bold text-slate-500 mb-2 block">متابعة / تقرير:</label>
+                                                <textarea
+                                                    value={task.details}
+                                                    onChange={(e) => updateTaskDetails(task.id, e.target.value)}
+                                                    placeholder="اكتبي متابعة العمل هنا... (يتم الحفظ تلقائياً)"
+                                                    className="w-full bg-yellow-50 border border-yellow-200 rounded-lg p-3 text-sm text-slate-700 h-32 focus:ring-2 focus:ring-yellow-400 outline-none mb-4"
+                                                />
+                                                <div className="flex justify-end">
+                                                    <button 
+                                                        onClick={() => toggleStatus(task)}
+                                                        className="bg-green-600 hover:bg-green-700 text-white px-6 py-2 rounded-lg flex items-center gap-2 shadow-sm transition-all"
+                                                    >
+                                                        <Check className="w-4 h-4" /> تم الانتهاء والأرشفة
+                                                    </button>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    ))}
+                                </div>
+                            </div>
+                        )}
+
+                        {/* عرض الأرشيف */}
+                        {activeTab === 'archive' && (
+                            <div className="space-y-4">
+                                <div className="bg-amber-50 p-4 rounded-lg border border-amber-200 text-amber-800 text-sm mb-4">
+                                    الأرشيف: اضغطي "استعادة" لإرجاع العنصر للعمل، أو "حذف" لمسحه نهائياً من قاعدة البيانات.
+                                </div>
+
+                                {archivedItems.length === 0 && <p className="text-center text-slate-400 py-8">الأرشيف فارغ</p>}
+                                
+                                {archivedItems.map(item => (
+                                    <div key={item.id} className={`bg-slate-100 p-4 rounded-xl border opacity-75 hover:opacity-100 transition-opacity ${item.type === 'task' ? 'border-l-4 border-blue-400' : 'border-r-4 border-teal-400'}`}>
+                                        <div className="flex justify-between items-start mb-2">
+                                            <span className={`text-xs font-bold px-2 py-0.5 rounded ${item.type === 'task' ? 'bg-blue-200 text-blue-800' : 'bg-teal-200 text-teal-800'}`}>
+                                                {item.type === 'task' ? 'مهمة' : 'ملحوظة'}
+                                            </span>
+                                            <span className="text-xs text-slate-500">{item.createdAt}</span>
+                                        </div>
+                                        
+                                        <h5 className="font-bold text-slate-700 mb-1">{item.content}</h5>
+                                        {item.details && (
+                                            <div className="bg-white p-2 rounded text-sm text-slate-600 mb-3 border border-slate-200 mt-2">
+                                                <strong>التقرير:</strong><br/>
+                                                {item.details}
+                                            </div>
+                                        )}
+
+                                        <div className="flex gap-2 mt-3 pt-3 border-t border-slate-200 justify-end">
+                                            <button 
+                                                onClick={() => toggleStatus(item)}
+                                                className="text-blue-600 hover:bg-blue-50 px-3 py-1 rounded text-sm flex items-center gap-1"
+                                            >
+                                                <RotateCcw className="w-4 h-4" /> استعادة
+                                            </button>
+                                            <button 
+                                                onClick={() => deleteItem(item.id)}
+                                                className="text-red-600 hover:bg-red-50 px-3 py-1 rounded text-sm flex items-center gap-1"
+                                            >
+                                                <Trash2 className="w-4 h-4" /> حذف نهائي
+                                            </button>
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+
+                    </main>
+                </div>
+            );
+        }
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
+
